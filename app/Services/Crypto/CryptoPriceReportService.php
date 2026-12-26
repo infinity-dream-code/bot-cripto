@@ -14,7 +14,9 @@ class CryptoPriceReportService
         private CoinGeckoPriceClient $prices,
         private WhatsAppNotifier $whatsApp,
         private string $vsCurrency,
-        private int $intervalMinutes
+        private int $intervalMinutes,
+        private string $timezone,
+        private array $weekendSendExceptions
     ) {
     }
 
@@ -24,6 +26,16 @@ class CryptoPriceReportService
     public function run(): array
     {
         $previous = $this->store->read();
+
+        if ($this->shouldSkipWeekend() && $previous !== null) {
+            $message = 'Hari Sabtu/Minggu. Laporan WhatsApp tidak dikirim.';
+            Log::info($message);
+
+            return [
+                'status' => 'skipped_weekend',
+                'message' => $message,
+            ];
+        }
 
         try {
             $latest = $this->prices->fetchLatest();
@@ -80,7 +92,7 @@ class CryptoPriceReportService
         $currency = strtoupper($this->vsCurrency);
         $lines = [
             'Laporan Harga Crypto ('.$this->intervalMinutes.' menit)',
-            'Waktu: '.now()->timezone(config('app.timezone'))->format('Y-m-d H:i:s'),
+            'Waktu: '.now()->timezone($this->timezone)->format('Y-m-d H:i:s'),
             '',
         ];
 
@@ -111,7 +123,18 @@ class CryptoPriceReportService
     private function formatTimestamp(string $timestamp): string
     {
         return Carbon::parse($timestamp)
-            ->timezone(config('app.timezone'))
+            ->timezone($this->timezone)
             ->format('Y-m-d H:i:s');
+    }
+
+    private function shouldSkipWeekend(): bool
+    {
+        $now = now()->timezone($this->timezone);
+
+        if (! $now->isWeekend()) {
+            return false;
+        }
+
+        return ! in_array($now->toDateString(), $this->weekendSendExceptions, true);
     }
 }

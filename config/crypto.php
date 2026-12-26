@@ -10,7 +10,14 @@ return [
 
     'vs_currency' => env('CRYPTO_VS_CURRENCY', 'usd'),
 
-    'interval_minutes' => 35,
+    'interval_minutes' => 40,
+
+    'timezone' => env('CRYPTO_TIMEZONE', 'Asia/Jakarta'),
+
+    'weekend_send_exceptions' => [
+        '2026-12-26',
+        '2026-12-27',
+    ],
 
     'coins' => [
         'BTC' => 'bitcoin',

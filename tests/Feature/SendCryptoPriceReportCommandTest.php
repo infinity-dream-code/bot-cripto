@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -17,15 +18,22 @@ class SendCryptoPriceReportCommandTest extends TestCase
 
         config([
             'crypto.snapshot_path' => $this->path,
+            'crypto.timezone' => 'Asia/Jakarta',
+            'crypto.interval_minutes' => 40,
+            'crypto.weekend_send_exceptions' => ['2026-12-26', '2026-12-27'],
             'crypto.whatsapp.driver' => 'http',
             'crypto.whatsapp.recipients' => ['628111111111', '628222222222'],
             'crypto.whatsapp.api_url' => 'https://whatsapp.test/send',
             'crypto.whatsapp.api_token' => 'test-token',
         ]);
+
+        Carbon::setTestNow(Carbon::parse('2026-12-25 10:00:00', 'Asia/Jakarta'));
     }
 
     protected function tearDown(): void
     {
+        Carbon::setTestNow();
+
         if (is_file($this->path)) {
             unlink($this->path);
         }
@@ -87,7 +95,8 @@ class SendCryptoPriceReportCommandTest extends TestCase
 
         Http::assertSent(function ($request) {
             return str_contains($request->url(), 'whatsapp.test')
-                && str_contains((string) $request['message'], '+10.00%');
+                && str_contains((string) $request['message'], '+10.00%')
+                && str_contains((string) $request['message'], '40 menit');
         });
 
         $stored = json_decode((string) file_get_contents($this->path), true);
@@ -117,6 +126,67 @@ class SendCryptoPriceReportCommandTest extends TestCase
         $this->assertEquals(2.0, $stored['HYPE']['price']);
         $this->assertEquals(0.5, $stored['ASTER']['price']);
         $this->assertSame('2026-12-26T10:00:00+00:00', $stored['BTC']['timestamp']);
+    }
+
+    public function test_this_weekend_still_sends_whatsapp(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-26 10:00:00', 'Asia/Jakarta'));
+        $this->writeSnapshot(100, 2, 0.5, '2026-12-25T10:00:00+07:00');
+
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(110, 1.8, 0.55), 200),
+            'whatsapp.test/*' => Http::response(['status' => true], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Snapshot JSON diperbarui')
+            ->assertSuccessful();
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'whatsapp.test'));
+
+        $stored = json_decode((string) file_get_contents($this->path), true);
+        $this->assertEquals(110.0, $stored['BTC']['price']);
+    }
+
+    public function test_next_saturday_does_not_send_whatsapp_or_overwrite_snapshot(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Jakarta'));
+        $this->writeSnapshot(100, 2, 0.5, '2027-01-01T10:00:00+07:00');
+
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(130, 3, 0.8), 200),
+            'whatsapp.test/*' => Http::response(['status' => true], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Hari Sabtu/Minggu')
+            ->assertSuccessful();
+
+        Http::assertNothingSent();
+
+        $stored = json_decode((string) file_get_contents($this->path), true);
+        $this->assertEquals(100.0, $stored['BTC']['price']);
+        $this->assertSame('2027-01-01T10:00:00+07:00', $stored['BTC']['timestamp']);
+    }
+
+    public function test_next_sunday_does_not_send_whatsapp_or_overwrite_snapshot(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-03 10:00:00', 'Asia/Jakarta'));
+        $this->writeSnapshot(100, 2, 0.5, '2027-01-01T10:00:00+07:00');
+
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(130, 3, 0.8), 200),
+            'whatsapp.test/*' => Http::response(['status' => true], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Hari Sabtu/Minggu')
+            ->assertSuccessful();
+
+        Http::assertNothingSent();
+
+        $stored = json_decode((string) file_get_contents($this->path), true);
+        $this->assertEquals(100.0, $stored['BTC']['price']);
     }
 
     /**

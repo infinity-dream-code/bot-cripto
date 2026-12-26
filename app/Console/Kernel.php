@@ -12,8 +12,16 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule): void
     {
+        $timezone = config('crypto.timezone', 'Asia/Jakarta');
+
         $schedule->command('crypto:send-price-report')
-            ->cron('0,35 * * * *')
+            ->cron('0,40 0-22/2 * * *')
+            ->timezone($timezone)
+            ->withoutOverlapping(30);
+
+        $schedule->command('crypto:send-price-report')
+            ->cron('20 1-23/2 * * *')
+            ->timezone($timezone)
             ->withoutOverlapping(30);
     }
 

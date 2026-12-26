@@ -46,7 +46,9 @@ class AppServiceProvider extends ServiceProvider
                 $app->make(CoinGeckoPriceClient::class),
                 $app->make(WhatsAppNotifier::class),
                 (string) config('crypto.vs_currency'),
-                (int) config('crypto.interval_minutes')
+                (int) config('crypto.interval_minutes'),
+                (string) config('crypto.timezone'),
+                config('crypto.weekend_send_exceptions', [])
             );
         });
     }
