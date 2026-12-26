@@ -77,6 +77,7 @@ class WhatsAppNotifier
             ->post($this->apiUrl, [
                 'target' => $recipient,
                 'message' => $message,
+                'countryCode' => '0',
             ]);
 
         if (! $response->successful()) {
@@ -99,6 +100,12 @@ class WhatsAppNotifier
 
             return false;
         }
+
+        Log::info('WhatsApp terkirim.', [
+            'recipient' => $recipient,
+            'fonnte_target' => is_array($payload) ? ($payload['target'] ?? null) : null,
+            'detail' => is_array($payload) ? ($payload['detail'] ?? null) : null,
+        ]);
 
         return true;
     }

@@ -96,7 +96,8 @@ class SendCryptoPriceReportCommandTest extends TestCase
         Http::assertSent(function ($request) {
             return str_contains($request->url(), 'whatsapp.test')
                 && str_contains((string) $request['message'], '+10.00%')
-                && str_contains((string) $request['message'], '40 menit');
+                && str_contains((string) $request['message'], '40 menit')
+                && (string) $request['countryCode'] === '0';
         });
 
         $stored = json_decode((string) file_get_contents($this->path), true);

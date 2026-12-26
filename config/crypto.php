@@ -1,7 +1,9 @@
 <?php
 
 $recipients = array_values(array_filter(array_map(
-    'trim',
+    static function (string $recipient): string {
+        return preg_replace('/\D+/', '', $recipient) ?? '';
+    },
     explode(',', (string) env('WHATSAPP_RECIPIENTS', ''))
 )));
 
