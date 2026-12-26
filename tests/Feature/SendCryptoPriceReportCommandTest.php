@@ -1,0 +1,144 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class SendCryptoPriceReportCommandTest extends TestCase
+{
+    private string $path;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->path = storage_path('app/testing_crypto_report_'.uniqid('', true).'.json');
+
+        config([
+            'crypto.snapshot_path' => $this->path,
+            'crypto.whatsapp.driver' => 'http',
+            'crypto.whatsapp.recipients' => ['628111111111', '628222222222'],
+            'crypto.whatsapp.api_url' => 'https://whatsapp.test/send',
+            'crypto.whatsapp.api_token' => 'test-token',
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        if (is_file($this->path)) {
+            unlink($this->path);
+        }
+
+        parent::tearDown();
+    }
+
+    public function test_first_run_creates_snapshot_without_sending_whatsapp(): void
+    {
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(100, 2, 0.5), 200),
+            'whatsapp.test/*' => Http::response(['status' => true], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Snapshot awal')
+            ->assertSuccessful();
+
+        Http::assertSentCount(1);
+        $this->assertFileExists($this->path);
+
+        $stored = json_decode((string) file_get_contents($this->path), true);
+        $this->assertEquals(100.0, $stored['BTC']['price']);
+        $this->assertEquals(2.0, $stored['HYPE']['price']);
+        $this->assertEquals(0.5, $stored['ASTER']['price']);
+    }
+
+    public function test_invalid_snapshot_is_treated_as_initial_run(): void
+    {
+        file_put_contents($this->path, 'rusak');
+
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(101, 2.1, 0.51), 200),
+            'whatsapp.test/*' => Http::response(['status' => true], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Snapshot awal')
+            ->assertSuccessful();
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'whatsapp.test'));
+
+        $stored = json_decode((string) file_get_contents($this->path), true);
+        $this->assertEquals(101.0, $stored['BTC']['price']);
+    }
+
+    public function test_successful_whatsapp_overwrites_snapshot(): void
+    {
+        $this->writeSnapshot(100, 2, 0.5, '2026-12-26T10:00:00+00:00');
+
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(110, 1.8, 0.55), 200),
+            'whatsapp.test/*' => Http::response(['status' => true], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Snapshot JSON diperbarui')
+            ->assertSuccessful();
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), 'whatsapp.test')
+                && str_contains((string) $request['message'], '+10.00%');
+        });
+
+        $stored = json_decode((string) file_get_contents($this->path), true);
+        $this->assertEquals(110.0, $stored['BTC']['price']);
+        $this->assertEquals(1.8, $stored['HYPE']['price']);
+        $this->assertEquals(0.55, $stored['ASTER']['price']);
+        $this->assertCount(3, $stored);
+    }
+
+    public function test_failed_whatsapp_does_not_overwrite_snapshot(): void
+    {
+        $this->writeSnapshot(100, 2, 0.5, '2026-12-26T10:00:00+00:00');
+
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(120, 3, 0.9), 200),
+            'whatsapp.test/*' => Http::sequence()
+                ->push(['status' => true], 200)
+                ->push(['status' => false], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Snapshot sebelumnya tidak ditimpa')
+            ->assertFailed();
+
+        $stored = json_decode((string) file_get_contents($this->path), true);
+        $this->assertEquals(100.0, $stored['BTC']['price']);
+        $this->assertEquals(2.0, $stored['HYPE']['price']);
+        $this->assertEquals(0.5, $stored['ASTER']['price']);
+        $this->assertSame('2026-12-26T10:00:00+00:00', $stored['BTC']['timestamp']);
+    }
+
+    /**
+     * @return array<string, array<string, float|int>>
+     */
+    private function coinGeckoPayload(float $btc, float $hype, float $aster): array
+    {
+        $updatedAt = now()->timestamp;
+
+        return [
+            'bitcoin' => ['usd' => $btc, 'last_updated_at' => $updatedAt],
+            'hyperliquid' => ['usd' => $hype, 'last_updated_at' => $updatedAt],
+            'aster-2' => ['usd' => $aster, 'last_updated_at' => $updatedAt],
+        ];
+    }
+
+    private function writeSnapshot(float $btc, float $hype, float $aster, string $timestamp): void
+    {
+        file_put_contents($this->path, json_encode([
+            'BTC' => ['price' => $btc, 'timestamp' => $timestamp],
+            'HYPE' => ['price' => $hype, 'timestamp' => $timestamp],
+            'ASTER' => ['price' => $aster, 'timestamp' => $timestamp],
+        ], JSON_PRETTY_PRINT));
+    }
+}

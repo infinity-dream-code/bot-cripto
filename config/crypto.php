@@ -1,0 +1,30 @@
+<?php
+
+$recipients = array_values(array_filter(array_map(
+    'trim',
+    explode(',', (string) env('WHATSAPP_RECIPIENTS', ''))
+)));
+
+return [
+    'snapshot_path' => storage_path('app/crypto_prices.json'),
+
+    'vs_currency' => env('CRYPTO_VS_CURRENCY', 'usd'),
+
+    'interval_minutes' => 35,
+
+    'coins' => [
+        'BTC' => 'bitcoin',
+        'HYPE' => 'hyperliquid',
+        'ASTER' => 'aster-2',
+    ],
+
+    'coingecko_url' => env('COINGECKO_API_URL', 'https://api.coingecko.com/api/v3/simple/price'),
+
+    'whatsapp' => [
+        'driver' => env('WHATSAPP_DRIVER', 'log'),
+        'recipients' => $recipients,
+        'api_url' => env('WHATSAPP_API_URL', 'https://api.fonnte.com/send'),
+        'api_token' => env('WHATSAPP_API_TOKEN'),
+        'timeout' => 20,
+    ],
+];
