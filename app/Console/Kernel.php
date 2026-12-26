@@ -14,6 +14,11 @@ class Kernel extends ConsoleKernel
     {
         $timezone = config('crypto.timezone', 'Asia/Jakarta');
 
+        $schedule->command('crypto:collect-prices')
+            ->everyFiveMinutes()
+            ->timezone($timezone)
+            ->withoutOverlapping(4);
+
         $schedule->command('crypto:send-price-report')
             ->cron('0,40 0-22/2 * * *')
             ->timezone($timezone)

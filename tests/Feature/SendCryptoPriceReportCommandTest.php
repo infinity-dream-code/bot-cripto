@@ -10,14 +10,18 @@ class SendCryptoPriceReportCommandTest extends TestCase
 {
     private string $path;
 
+    private string $samplesPath;
+
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->path = storage_path('app/testing_crypto_report_'.uniqid('', true).'.json');
+        $this->samplesPath = storage_path('app/testing_crypto_samples_'.uniqid('', true).'.json');
 
         config([
             'crypto.snapshot_path' => $this->path,
+            'crypto.samples_path' => $this->samplesPath,
             'crypto.timezone' => 'Asia/Jakarta',
             'crypto.interval_minutes' => 40,
             'crypto.weekend_send_exceptions' => ['2026-12-26', '2026-12-27'],
@@ -36,6 +40,10 @@ class SendCryptoPriceReportCommandTest extends TestCase
 
         if (is_file($this->path)) {
             unlink($this->path);
+        }
+
+        if (is_file($this->samplesPath)) {
+            unlink($this->samplesPath);
         }
 
         parent::tearDown();
@@ -97,6 +105,8 @@ class SendCryptoPriceReportCommandTest extends TestCase
             return str_contains($request->url(), 'whatsapp.test')
                 && str_contains((string) $request['message'], '+10.00%')
                 && str_contains((string) $request['message'], '40 menit')
+                && str_contains((string) $request['message'], 'Tertinggi 40 menit: 110.00 USD')
+                && str_contains((string) $request['message'], 'Terendah 40 menit: 100.00 USD')
                 && (string) $request['countryCode'] === '0';
         });
 
@@ -105,6 +115,9 @@ class SendCryptoPriceReportCommandTest extends TestCase
         $this->assertEquals(1.8, $stored['HYPE']['price']);
         $this->assertEquals(0.55, $stored['ASTER']['price']);
         $this->assertCount(3, $stored);
+
+        $samples = json_decode((string) file_get_contents($this->samplesPath), true);
+        $this->assertCount(1, $samples);
     }
 
     public function test_failed_whatsapp_does_not_overwrite_snapshot(): void
@@ -127,6 +140,42 @@ class SendCryptoPriceReportCommandTest extends TestCase
         $this->assertEquals(2.0, $stored['HYPE']['price']);
         $this->assertEquals(0.5, $stored['ASTER']['price']);
         $this->assertSame('2026-12-26T10:00:00+00:00', $stored['BTC']['timestamp']);
+        $this->assertFileExists($this->samplesPath);
+        $this->assertGreaterThan(0, count(json_decode((string) file_get_contents($this->samplesPath), true)));
+    }
+
+    public function test_report_uses_sample_high_and_low_then_deletes_old_samples(): void
+    {
+        $this->writeSnapshot(100, 2, 0.5, '2026-12-25T09:20:00+07:00');
+        file_put_contents($this->samplesPath, json_encode([
+            ['timestamp' => '2026-12-25T09:20:00+07:00', 'BTC' => 100, 'HYPE' => 2, 'ASTER' => 0.5],
+            ['timestamp' => '2026-12-25T09:30:00+07:00', 'BTC' => 130, 'HYPE' => 2.4, 'ASTER' => 0.61],
+            ['timestamp' => '2026-12-25T09:40:00+07:00', 'BTC' => 90, 'HYPE' => 1.7, 'ASTER' => 0.42],
+        ], JSON_PRETTY_PRINT));
+
+        Http::fake([
+            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(110, 1.8, 0.55), 200),
+            'whatsapp.test/*' => Http::response(['status' => true], 200),
+        ]);
+
+        $this->artisan('crypto:send-price-report')
+            ->expectsOutputToContain('Snapshot JSON diperbarui')
+            ->assertSuccessful();
+
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), 'whatsapp.test')) {
+                return false;
+            }
+
+            $message = (string) $request['message'];
+
+            return str_contains($message, 'Tertinggi 40 menit: 130.00 USD')
+                && str_contains($message, 'Terendah 40 menit: 90.00 USD');
+        });
+
+        $samples = json_decode((string) file_get_contents($this->samplesPath), true);
+        $this->assertCount(1, $samples);
+        $this->assertEquals(110.0, $samples[0]['BTC']);
     }
 
     public function test_this_weekend_still_sends_whatsapp(): void

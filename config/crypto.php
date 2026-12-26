@@ -10,6 +10,10 @@ $recipients = array_values(array_filter(array_map(
 return [
     'snapshot_path' => storage_path('app/crypto_prices.json'),
 
+    'samples_path' => storage_path('app/crypto_price_samples.json'),
+
+    'sample_interval_minutes' => 5,
+
     'vs_currency' => env('CRYPTO_VS_CURRENCY', 'usd'),
 
     'interval_minutes' => 40,

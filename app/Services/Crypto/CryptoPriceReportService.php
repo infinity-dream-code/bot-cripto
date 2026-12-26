@@ -11,12 +11,13 @@ class CryptoPriceReportService
 {
     public function __construct(
         private CryptoPriceSnapshotStore $store,
+        private CryptoPriceSampleStore $samples,
         private CoinGeckoPriceClient $prices,
         private WhatsAppNotifier $whatsApp,
+        private CryptoSendWindow $window,
         private string $vsCurrency,
         private int $intervalMinutes,
-        private string $timezone,
-        private array $weekendSendExceptions
+        private string $timezone
     ) {
     }
 
@@ -27,7 +28,9 @@ class CryptoPriceReportService
     {
         $previous = $this->store->read();
 
-        if ($this->shouldSkipWeekend() && $previous !== null) {
+        if ($this->window->shouldSkipWeekend() && $previous !== null) {
+            $this->samples->pruneOlderThanMinutes();
+
             $message = 'Hari Sabtu/Minggu. Laporan WhatsApp tidak dikirim.';
             Log::info($message);
 
@@ -47,8 +50,11 @@ class CryptoPriceReportService
             throw new RuntimeException($exception->getMessage(), 0, $exception);
         }
 
+        $this->samples->append($latest);
+
         if ($previous === null) {
             $this->store->write($latest);
+            $this->samples->keepOnlyLatest();
 
             $message = 'Snapshot awal harga BTC, HYPE, dan ASTER disimpan. Laporan perubahan '.$this->intervalMinutes.' menit tidak dikirim.';
             Log::info($message, ['snapshot' => $latest]);
@@ -59,7 +65,8 @@ class CryptoPriceReportService
             ];
         }
 
-        $report = $this->buildReport($previous, $latest);
+        $ranges = $this->samples->highLow($previous, $latest);
+        $report = $this->buildReport($previous, $latest, $ranges);
         $sent = $this->whatsApp->sendToAll($report);
 
         if (! $sent) {
@@ -73,6 +80,7 @@ class CryptoPriceReportService
         }
 
         $this->store->write($latest);
+        $this->samples->keepOnlyLatest();
 
         $message = 'Laporan harga terkirim ke seluruh penerima. Snapshot JSON diperbarui.';
         Log::info($message, ['snapshot' => $latest]);
@@ -86,8 +94,9 @@ class CryptoPriceReportService
     /**
      * @param  array<string, array{price: float, timestamp: string}>  $previous
      * @param  array<string, array{price: float, timestamp: string}>  $latest
+     * @param  array<string, array{high: float, low: float}>  $ranges
      */
-    private function buildReport(array $previous, array $latest): string
+    private function buildReport(array $previous, array $latest, array $ranges): string
     {
         $currency = strtoupper($this->vsCurrency);
         $lines = [
@@ -105,6 +114,8 @@ class CryptoPriceReportService
             $lines[] = $symbol;
             $lines[] = 'Harga sekarang: '.$this->formatPrice($newPrice).' '.$currency;
             $lines[] = 'Harga sebelumnya: '.$this->formatPrice($oldPrice).' '.$currency;
+            $lines[] = 'Tertinggi '.$this->intervalMinutes.' menit: '.$this->formatPrice($ranges[$symbol]['high']).' '.$currency;
+            $lines[] = 'Terendah '.$this->intervalMinutes.' menit: '.$this->formatPrice($ranges[$symbol]['low']).' '.$currency;
             $lines[] = 'Perubahan: '.$sign.number_format($change, 2, '.', '').'%';
             $lines[] = 'Snapshot sebelumnya: '.$this->formatTimestamp($previous[$symbol]['timestamp']);
             $lines[] = '';
@@ -125,16 +136,5 @@ class CryptoPriceReportService
         return Carbon::parse($timestamp)
             ->timezone($this->timezone)
             ->format('Y-m-d H:i:s');
-    }
-
-    private function shouldSkipWeekend(): bool
-    {
-        $now = now()->timezone($this->timezone);
-
-        if (! $now->isWeekend()) {
-            return false;
-        }
-
-        return ! in_array($now->toDateString(), $this->weekendSendExceptions, true);
     }
 }

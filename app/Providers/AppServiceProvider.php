@@ -3,8 +3,11 @@
 namespace App\Providers;
 
 use App\Services\Crypto\CoinGeckoPriceClient;
+use App\Services\Crypto\CryptoPriceCollectorService;
 use App\Services\Crypto\CryptoPriceReportService;
+use App\Services\Crypto\CryptoPriceSampleStore;
 use App\Services\Crypto\CryptoPriceSnapshotStore;
+use App\Services\Crypto\CryptoSendWindow;
 use App\Services\Crypto\WhatsAppNotifier;
 use Illuminate\Support\ServiceProvider;
 
@@ -19,6 +22,21 @@ class AppServiceProvider extends ServiceProvider
             return new CryptoPriceSnapshotStore(
                 (string) config('crypto.snapshot_path'),
                 array_keys(config('crypto.coins'))
+            );
+        });
+
+        $this->app->bind(CryptoPriceSampleStore::class, function () {
+            return new CryptoPriceSampleStore(
+                (string) config('crypto.samples_path'),
+                array_keys(config('crypto.coins')),
+                (int) config('crypto.interval_minutes')
+            );
+        });
+
+        $this->app->bind(CryptoSendWindow::class, function () {
+            return new CryptoSendWindow(
+                (string) config('crypto.timezone'),
+                config('crypto.weekend_send_exceptions', [])
             );
         });
 
@@ -40,15 +58,24 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        $this->app->bind(CryptoPriceCollectorService::class, function ($app) {
+            return new CryptoPriceCollectorService(
+                $app->make(CoinGeckoPriceClient::class),
+                $app->make(CryptoPriceSampleStore::class),
+                $app->make(CryptoSendWindow::class)
+            );
+        });
+
         $this->app->bind(CryptoPriceReportService::class, function ($app) {
             return new CryptoPriceReportService(
                 $app->make(CryptoPriceSnapshotStore::class),
+                $app->make(CryptoPriceSampleStore::class),
                 $app->make(CoinGeckoPriceClient::class),
                 $app->make(WhatsAppNotifier::class),
+                $app->make(CryptoSendWindow::class),
                 (string) config('crypto.vs_currency'),
                 (int) config('crypto.interval_minutes'),
-                (string) config('crypto.timezone'),
-                config('crypto.weekend_send_exceptions', [])
+                (string) config('crypto.timezone')
             );
         });
     }
