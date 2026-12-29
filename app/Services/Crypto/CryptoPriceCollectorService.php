@@ -10,8 +10,7 @@ class CryptoPriceCollectorService
 {
     public function __construct(
         private CoinGeckoPriceClient $prices,
-        private CryptoPriceSampleStore $samples,
-        private CryptoSendWindow $window
+        private CryptoPriceSampleStore $samples
     ) {
     }
 
@@ -20,18 +19,6 @@ class CryptoPriceCollectorService
      */
     public function run(): array
     {
-        if ($this->window->shouldSkipWeekend()) {
-            $this->samples->pruneOlderThanMinutes();
-
-            $message = 'Hari Sabtu/Minggu. Pengambilan sampel harga dilewati.';
-            Log::info($message);
-
-            return [
-                'status' => 'skipped_weekend',
-                'message' => $message,
-            ];
-        }
-
         try {
             $latest = $this->prices->fetchLatest();
         } catch (Throwable $exception) {

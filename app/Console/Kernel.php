@@ -20,12 +20,7 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping(4);
 
         $schedule->command('crypto:send-price-report')
-            ->cron('0,40 0-22/2 * * *')
-            ->timezone($timezone)
-            ->withoutOverlapping(30);
-
-        $schedule->command('crypto:send-price-report')
-            ->cron('20 1-23/2 * * *')
+            ->everyTwoHours()
             ->timezone($timezone)
             ->withoutOverlapping(30);
     }

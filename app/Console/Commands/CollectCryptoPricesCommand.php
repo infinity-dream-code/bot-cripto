@@ -10,7 +10,7 @@ class CollectCryptoPricesCommand extends Command
 {
     protected $signature = 'crypto:collect-prices';
 
-    protected $description = 'Simpan sampel harga BTC, HYPE, ASTER untuk hitung tertinggi/terendah 40 menit';
+    protected $description = 'Simpan sampel harga BTC, HYPE, ASTER untuk hitung tertinggi/terendah pada tiap interval laporan';
 
     public function handle(CryptoPriceCollectorService $service): int
     {
@@ -20,12 +20,6 @@ class CollectCryptoPricesCommand extends Command
             $this->error($exception->getMessage());
 
             return self::FAILURE;
-        }
-
-        if ($result['status'] === 'skipped_weekend') {
-            $this->comment($result['message']);
-
-            return self::SUCCESS;
         }
 
         $this->info($result['message']);

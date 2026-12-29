@@ -28,12 +28,6 @@ class SendCryptoPriceReportCommand extends Command
             return self::FAILURE;
         }
 
-        if ($result['status'] === 'skipped_weekend') {
-            $this->comment($result['message']);
-
-            return self::SUCCESS;
-        }
-
         $this->info($result['message']);
 
         return self::SUCCESS;

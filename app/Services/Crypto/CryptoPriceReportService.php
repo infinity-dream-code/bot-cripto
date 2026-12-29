@@ -14,7 +14,6 @@ class CryptoPriceReportService
         private CryptoPriceSampleStore $samples,
         private CoinGeckoPriceClient $prices,
         private WhatsAppNotifier $whatsApp,
-        private CryptoSendWindow $window,
         private string $vsCurrency,
         private int $intervalMinutes,
         private string $timezone
@@ -27,18 +26,6 @@ class CryptoPriceReportService
     public function run(): array
     {
         $previous = $this->store->read();
-
-        if ($this->window->shouldSkipWeekend() && $previous !== null) {
-            $this->samples->pruneOlderThanMinutes();
-
-            $message = 'Hari Sabtu/Minggu. Laporan WhatsApp tidak dikirim.';
-            Log::info($message);
-
-            return [
-                'status' => 'skipped_weekend',
-                'message' => $message,
-            ];
-        }
 
         try {
             $latest = $this->prices->fetchLatest();
@@ -56,7 +43,7 @@ class CryptoPriceReportService
             $this->store->write($latest);
             $this->samples->keepOnlyLatest();
 
-            $message = 'Snapshot awal harga BTC, HYPE, dan ASTER disimpan. Laporan perubahan '.$this->intervalMinutes.' menit tidak dikirim.';
+            $message = 'Snapshot awal harga BTC, HYPE, dan ASTER disimpan. Laporan perubahan '.$this->intervalLabel().' tidak dikirim.';
             Log::info($message, ['snapshot' => $latest]);
 
             return [
@@ -100,7 +87,7 @@ class CryptoPriceReportService
     {
         $currency = strtoupper($this->vsCurrency);
         $lines = [
-            'Laporan Harga Crypto ('.$this->intervalMinutes.' menit)',
+            'Laporan Harga Crypto ('.$this->intervalLabel().')',
             'Waktu: '.now()->timezone($this->timezone)->format('Y-m-d H:i:s'),
             '',
         ];
@@ -114,14 +101,23 @@ class CryptoPriceReportService
             $lines[] = $symbol;
             $lines[] = 'Harga sekarang: '.$this->formatPrice($newPrice).' '.$currency;
             $lines[] = 'Harga sebelumnya: '.$this->formatPrice($oldPrice).' '.$currency;
-            $lines[] = 'Tertinggi '.$this->intervalMinutes.' menit: '.$this->formatPrice($ranges[$symbol]['high']).' '.$currency;
-            $lines[] = 'Terendah '.$this->intervalMinutes.' menit: '.$this->formatPrice($ranges[$symbol]['low']).' '.$currency;
+            $lines[] = 'Tertinggi '.$this->intervalLabel().': '.$this->formatPrice($ranges[$symbol]['high']).' '.$currency;
+            $lines[] = 'Terendah '.$this->intervalLabel().': '.$this->formatPrice($ranges[$symbol]['low']).' '.$currency;
             $lines[] = 'Perubahan: '.$sign.number_format($change, 2, '.', '').'%';
             $lines[] = 'Snapshot sebelumnya: '.$this->formatTimestamp($previous[$symbol]['timestamp']);
             $lines[] = '';
         }
 
         return rtrim(implode(PHP_EOL, $lines));
+    }
+
+    private function intervalLabel(): string
+    {
+        if ($this->intervalMinutes >= 60 && $this->intervalMinutes % 60 === 0) {
+            return intdiv($this->intervalMinutes, 60).' jam';
+        }
+
+        return $this->intervalMinutes.' menit';
     }
 
     private function formatPrice(float $price): string

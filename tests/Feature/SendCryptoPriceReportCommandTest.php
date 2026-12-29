@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Carbon\Carbon;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -23,8 +24,6 @@ class SendCryptoPriceReportCommandTest extends TestCase
             'crypto.snapshot_path' => $this->path,
             'crypto.samples_path' => $this->samplesPath,
             'crypto.timezone' => 'Asia/Jakarta',
-            'crypto.interval_minutes' => 40,
-            'crypto.weekend_send_exceptions' => ['2026-12-26', '2026-12-27'],
             'crypto.whatsapp.driver' => 'http',
             'crypto.whatsapp.recipients' => ['628111111111', '628222222222'],
             'crypto.whatsapp.api_url' => 'https://whatsapp.test/send',
@@ -104,9 +103,9 @@ class SendCryptoPriceReportCommandTest extends TestCase
         Http::assertSent(function ($request) {
             return str_contains($request->url(), 'whatsapp.test')
                 && str_contains((string) $request['message'], '+10.00%')
-                && str_contains((string) $request['message'], '40 menit')
-                && str_contains((string) $request['message'], 'Tertinggi 40 menit: 110.00 USD')
-                && str_contains((string) $request['message'], 'Terendah 40 menit: 100.00 USD')
+                && str_contains((string) $request['message'], '2 jam')
+                && str_contains((string) $request['message'], 'Tertinggi 2 jam: 110.00 USD')
+                && str_contains((string) $request['message'], 'Terendah 2 jam: 100.00 USD')
                 && (string) $request['countryCode'] === '0';
         });
 
@@ -146,10 +145,10 @@ class SendCryptoPriceReportCommandTest extends TestCase
 
     public function test_report_uses_sample_high_and_low_then_deletes_old_samples(): void
     {
-        $this->writeSnapshot(100, 2, 0.5, '2026-12-25T09:20:00+07:00');
+        $this->writeSnapshot(100, 2, 0.5, '2026-12-25T08:00:00+07:00');
         file_put_contents($this->samplesPath, json_encode([
-            ['timestamp' => '2026-12-25T09:20:00+07:00', 'BTC' => 100, 'HYPE' => 2, 'ASTER' => 0.5],
-            ['timestamp' => '2026-12-25T09:30:00+07:00', 'BTC' => 130, 'HYPE' => 2.4, 'ASTER' => 0.61],
+            ['timestamp' => '2026-12-25T08:00:00+07:00', 'BTC' => 100, 'HYPE' => 2, 'ASTER' => 0.5],
+            ['timestamp' => '2026-12-25T08:10:00+07:00', 'BTC' => 130, 'HYPE' => 2.4, 'ASTER' => 0.61],
             ['timestamp' => '2026-12-25T09:40:00+07:00', 'BTC' => 90, 'HYPE' => 1.7, 'ASTER' => 0.42],
         ], JSON_PRETTY_PRINT));
 
@@ -169,8 +168,8 @@ class SendCryptoPriceReportCommandTest extends TestCase
 
             $message = (string) $request['message'];
 
-            return str_contains($message, 'Tertinggi 40 menit: 130.00 USD')
-                && str_contains($message, 'Terendah 40 menit: 90.00 USD');
+            return str_contains($message, 'Tertinggi 2 jam: 130.00 USD')
+                && str_contains($message, 'Terendah 2 jam: 90.00 USD');
         });
 
         $samples = json_decode((string) file_get_contents($this->samplesPath), true);
@@ -178,65 +177,53 @@ class SendCryptoPriceReportCommandTest extends TestCase
         $this->assertEquals(110.0, $samples[0]['BTC']);
     }
 
-    public function test_this_weekend_still_sends_whatsapp(): void
+    public function test_saturday_and_sunday_collect_samples_and_send_whatsapp(): void
     {
-        Carbon::setTestNow(Carbon::parse('2026-12-26 10:00:00', 'Asia/Jakarta'));
-        $this->writeSnapshot(100, 2, 0.5, '2026-12-25T10:00:00+07:00');
+        foreach (['2027-01-02 10:00:00', '2027-01-03 10:00:00'] as $time) {
+            Carbon::setTestNow(Carbon::parse($time, 'Asia/Jakarta'));
+            $this->writeSnapshot(100, 2, 0.5, now()->subHours(2)->toIso8601String());
 
-        Http::fake([
-            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(110, 1.8, 0.55), 200),
-            'whatsapp.test/*' => Http::response(['status' => true], 200),
-        ]);
+            Http::fake([
+                'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(110, 1.8, 0.55), 200),
+                'whatsapp.test/*' => Http::response(['status' => true], 200),
+            ]);
 
-        $this->artisan('crypto:send-price-report')
-            ->expectsOutputToContain('Snapshot JSON diperbarui')
-            ->assertSuccessful();
+            $this->artisan('crypto:collect-prices')
+                ->expectsOutputToContain('Sampel harga')
+                ->assertSuccessful();
 
-        Http::assertSent(fn ($request) => str_contains($request->url(), 'whatsapp.test'));
+            $this->artisan('crypto:send-price-report')
+                ->expectsOutputToContain('Snapshot JSON diperbarui')
+                ->assertSuccessful();
 
-        $stored = json_decode((string) file_get_contents($this->path), true);
-        $this->assertEquals(110.0, $stored['BTC']['price']);
+            Http::assertSent(fn ($request) => str_contains($request->url(), 'whatsapp.test'));
+
+            $stored = json_decode((string) file_get_contents($this->path), true);
+            $this->assertEquals(110.0, $stored['BTC']['price']);
+        }
     }
 
-    public function test_next_saturday_does_not_send_whatsapp_or_overwrite_snapshot(): void
+    public function test_report_is_scheduled_every_two_hours_daily(): void
     {
-        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Jakarta'));
-        $this->writeSnapshot(100, 2, 0.5, '2027-01-01T10:00:00+07:00');
+        $events = collect(app(Schedule::class)->events())
+            ->filter(fn ($event) => str_contains($event->command, 'crypto:send-price-report'));
 
-        Http::fake([
-            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(130, 3, 0.8), 200),
-            'whatsapp.test/*' => Http::response(['status' => true], 200),
-        ]);
+        $this->assertCount(1, $events);
 
-        $this->artisan('crypto:send-price-report')
-            ->expectsOutputToContain('Hari Sabtu/Minggu')
-            ->assertSuccessful();
+        $event = $events->first();
 
-        Http::assertNothingSent();
+        foreach (['2027-01-01', '2027-01-02', '2027-01-03'] as $day) {
+            foreach (range(0, 23) as $hour) {
+                $slot = Carbon::parse($day, 'Asia/Jakarta')->setTime($hour, 0);
 
-        $stored = json_decode((string) file_get_contents($this->path), true);
-        $this->assertEquals(100.0, $stored['BTC']['price']);
-        $this->assertSame('2027-01-01T10:00:00+07:00', $stored['BTC']['timestamp']);
-    }
+                Carbon::setTestNow($slot);
+                $this->assertSame($hour % 2 === 0, $event->isDue($this->app));
+                $this->assertTrue($event->filtersPass($this->app));
 
-    public function test_next_sunday_does_not_send_whatsapp_or_overwrite_snapshot(): void
-    {
-        Carbon::setTestNow(Carbon::parse('2027-01-03 10:00:00', 'Asia/Jakarta'));
-        $this->writeSnapshot(100, 2, 0.5, '2027-01-01T10:00:00+07:00');
-
-        Http::fake([
-            'api.coingecko.com/*' => Http::response($this->coinGeckoPayload(130, 3, 0.8), 200),
-            'whatsapp.test/*' => Http::response(['status' => true], 200),
-        ]);
-
-        $this->artisan('crypto:send-price-report')
-            ->expectsOutputToContain('Hari Sabtu/Minggu')
-            ->assertSuccessful();
-
-        Http::assertNothingSent();
-
-        $stored = json_decode((string) file_get_contents($this->path), true);
-        $this->assertEquals(100.0, $stored['BTC']['price']);
+                Carbon::setTestNow($slot->copy()->addMinutes(40));
+                $this->assertFalse($event->isDue($this->app));
+            }
+        }
     }
 
     /**
